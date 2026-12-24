@@ -1,0 +1,74 @@
+name: Build Ghidra Desktop Packages
+
+on:
+  push:
+    branches:
+      - build/windows-linux-arm64
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            artifact: ghidra-windows-x64
+          - name: Linux x64
+            os: ubuntu-24.04
+            artifact: ghidra-linux-x64
+          - name: Linux ARM64 (Pi OS target)
+            os: ubuntu-24.04-arm
+            artifact: ghidra-linux-arm64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Read required Java version
+        shell: bash
+        run: echo "JDK_VER=$(awk -F'=' '$1=="application.java.min" {gsub(/[[:space:]]/, "", $2); print $2}' Ghidra/application.properties)" >> "$GITHUB_ENV"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '${{ env.JDK_VER }}'
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential make gcc g++
+
+      - name: Fetch build dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: gradlew.bat -I gradle/support/fetchDependencies.gradle -DhideDownloadProgress -DnoEclipse
+
+      - name: Fetch build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: ./gradlew -I gradle/support/fetchDependencies.gradle -DhideDownloadProgress -DnoEclipse
+
+      - name: Build Ghidra (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: gradlew.bat buildGhidra --parallel
+
+      - name: Build Ghidra (Linux)
+        if: runner.os == 'Linux'
+        run: ./gradlew buildGhidra --parallel
+
+      - name: Upload distributable
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: build/dist/ghidra_*.zip
+          if-no-files-found: error
+          retention-days: 14
